@@ -143,7 +143,7 @@ class _MetricsHandler(BaseHTTPRequestHandler):
             return
 
         path = self.path.split("?")[0]
-        if path != "/metrics":
+        if path not in ("/metrics", "/"):
             self.send_error(404, "Not Found")
             return
 

@@ -6,6 +6,7 @@ import argparse
 import logging
 import signal
 import sys
+import threading
 
 from ollama_log_proxy import __version__
 from ollama_log_proxy.backends import create_backend
@@ -191,7 +192,8 @@ def _handle_serve(args: argparse.Namespace) -> int:
 
     def _shutdown(signum, frame):
         log.info("Shutting down...")
-        proxy.shutdown()
+        # shutdown() must run off the serve_forever() thread or it deadlocks
+        threading.Thread(target=proxy.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, _shutdown)
     signal.signal(signal.SIGTERM, _shutdown)

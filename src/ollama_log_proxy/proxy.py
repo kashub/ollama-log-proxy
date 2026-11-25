@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -75,11 +76,42 @@ def _make_handler(
 
             model = extract_model_from_body(body) if body else ""
 
+            # OpenAI-compatible streaming omits the usage chunk unless the
+            # client asks for it explicitly, which would log 0 tokens for
+            # every streamed call. Ask on the client's behalf; the extra
+            # trailing chunk is the standard include_usage shape.
+            injected_usage = False
+            if (
+                request_type == "inference"
+                and endpoint in ("/v1/chat/completions", "/v1/completions")
+                and body
+            ):
+                # Best-effort: any weird client body just skips the injection
+                # and is forwarded unchanged.
+                try:
+                    payload = json.loads(body)
+                    stream_options = payload.get("stream_options")
+                    has_usage = isinstance(stream_options, dict) and (
+                        "include_usage" in stream_options
+                    )
+                    if payload.get("stream") and not has_usage:
+                        if isinstance(stream_options, dict):
+                            payload["stream_options"]["include_usage"] = True
+                        else:
+                            payload["stream_options"] = {"include_usage": True}
+                        body = json.dumps(payload).encode("utf-8")
+                        injected_usage = True
+                except Exception as exc:
+                    logger.debug("Skipping include_usage injection: %s", exc)
+
             # Forward all headers except hop-by-hop
             headers: dict[str, str] = {}
             for key, value in self.headers.items():
                 if key.lower() not in _HOP_BY_HOP:
                     headers[key] = value
+            headers["Content-Length"] = str(len(body))
+            if injected_usage:
+                logger.debug("Injected stream_options.include_usage for %s", endpoint)
 
             # Set X-Forwarded-For: preserve existing chain, append direct peer
             caller_ip = _get_caller_ip(self)
@@ -235,7 +267,7 @@ class ProxyServer:
         self.ollama_url = ollama_url
         self.backend = backend
         handler = _make_handler(ollama_url, backend, collector, max_request_size)
-        self._server = HTTPServer((bind, port), handler)
+        self._server = ThreadingHTTPServer((bind, port), handler)
 
     def serve_forever(self) -> None:
         """Start accepting requests and block until shutdown() is called."""

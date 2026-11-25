@@ -4,14 +4,175 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from ollama_log_proxy.backends import LogBackend
 from ollama_log_proxy.metrics import MetricsCollector, _check_token
 
 _DASHBOARD_HTML = Path(__file__).parent / "index.html"
+
+_TIME_BUCKETS = ("hour", "day", "week")
+
+
+def _pick_bucket(labels: list[str]) -> str:
+    """Choose a bucket size from the span of the log's time labels."""
+    if len(labels) <= 2:
+        return "hour"
+    try:
+        first = datetime.fromisoformat(labels[0])
+        last = datetime.fromisoformat(labels[-1])
+    except (TypeError, ValueError):
+        return "hour"
+    span_hours = (last - first).total_seconds() / 3600
+    if span_hours <= 48:
+        return "hour"
+    if span_hours <= 60 * 24:
+        return "day"
+    return "week"
+
+
+def _bucket_label(timestamp: str, bucket: str) -> str:
+    """Bucket key for a stored UTC timestamp string."""
+    try:
+        dt = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return timestamp
+    if bucket == "hour":
+        return dt.strftime("%Y-%m-%dT%H:00")
+    if bucket == "day":
+        return dt.strftime("%Y-%m-%d")
+    iso_year, week, _ = dt.isocalendar()
+    return f"{iso_year}-W{week:02d}"
+
+
+_TIME_STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
+
+
+def _iso_week_start(year: int, week: int) -> datetime:
+    """Monday of the given ISO week, as a naive datetime."""
+    jan4 = datetime(year, 1, 4)
+    return jan4 - timedelta(days=jan4.isoweekday() - 1) + timedelta(weeks=week - 1)
+
+
+def _label_start(label: str, bucket: str) -> datetime:
+    """Start timestamp of a bucket label."""
+    if bucket == "week":
+        year, week = (int(p) for p in label.split("-W"))
+        return _iso_week_start(year, week)
+    return datetime.fromisoformat(label)
+
+
+def _pad_labels(data: dict, bucket: str) -> dict:
+    """Zero-fill missing buckets so time axes are continuous, not holes.
+
+    Mutates and returns the aggregation payload. Buckets between the first
+    and last present label are added with zero counts; per-caller series are
+    realigned to the same label set.
+    """
+    labels = data["time"]["labels"]
+    if len(labels) < 2:
+        return data
+    try:
+        start = _label_start(labels[0], bucket)
+        end = _label_start(labels[-1], bucket)
+    except (TypeError, ValueError, IndexError):
+        return data
+    if end < start:
+        return data
+
+    step = _TIME_STEP[bucket]
+    all_labels = []
+    cur = start
+    while cur <= end:
+        all_labels.append(_bucket_label(cur.isoformat(), bucket))
+        cur += step
+
+    time = data["time"]
+    requests = dict(zip(time["labels"], time["requests"]))
+    tokens = dict(zip(time["labels"], time["tokens"]))
+    avg_ms = dict(zip(time["labels"], time["avg_duration_ms"]))
+    time["labels"] = all_labels
+    time["requests"] = [requests.get(l, 0) for l in all_labels]
+    time["tokens"] = [tokens.get(l, 0) for l in all_labels]
+    time["avg_duration_ms"] = [round(avg_ms.get(l, 0), 1) for l in all_labels]
+
+    series = {}
+    for ip, vals in data["callers_time"]["series"].items():
+        by_label = dict(zip(labels, vals))
+        series[ip] = [by_label.get(l, 0) for l in all_labels]
+    data["callers_time"]["labels"] = all_labels
+    data["callers_time"]["series"] = series
+    return data
+
+
+def _aggregate_entries(entries: list[Any], bucket: str) -> dict[str, Any]:
+    """Python-side aggregation for backends without a native aggregate()."""
+    time_buckets: dict[str, list] = {}
+    callers: dict[str, int] = {}
+    caller_time: dict[str, dict[str, int]] = {}
+    models: dict[str, list] = {}
+    status: dict[str, int] = {}
+    endpoints: dict[str, int] = {}
+
+    for entry in entries:
+        label = _bucket_label(entry.timestamp, bucket)
+        cell = time_buckets.setdefault(label, [0, 0, 0.0])
+        cell[0] += 1
+        cell[1] += entry.total_tokens
+        cell[2] += entry.duration_ms
+        if entry.caller_ip:
+            callers[entry.caller_ip] = callers.get(entry.caller_ip, 0) + 1
+            ip_labels = caller_time.setdefault(entry.caller_ip, {})
+            ip_labels[label] = ip_labels.get(label, 0) + 1
+        model = models.setdefault(entry.model, [0, 0.0])
+        model[0] += 1
+        model[1] += entry.duration_ms
+        status[str(entry.status_code)] = status.get(str(entry.status_code), 0) + 1
+        endpoints[entry.endpoint] = endpoints.get(entry.endpoint, 0) + 1
+
+    time_labels = sorted(time_buckets)
+    model_rows = sorted(models.items(), key=lambda kv: -kv[1][0])
+    top_callers = sorted(
+        caller_time, key=lambda ip: -sum(caller_time[ip].values())
+    )[:15]
+    time_requests = [time_buckets[label][0] for label in time_labels]
+    top_series = {
+        ip: [caller_time[ip].get(label, 0) for label in time_labels]
+        for ip in top_callers
+    }
+    if len(caller_time) > len(top_callers):
+        top_series["Other"] = [
+            time_requests[i] - sum(top_series[ip][i] for ip in top_callers)
+            for i in range(len(time_requests))
+        ]
+    return {
+        "bucket": bucket,
+        "time": {
+            "labels": time_labels,
+            "requests": time_requests,
+            "tokens": [time_buckets[label][1] for label in time_labels],
+            "avg_duration_ms": [
+                round(time_buckets[label][2] / time_buckets[label][0], 1)
+                for label in time_labels
+            ],
+        },
+        "callers": callers,
+        "callers_time": {
+            "labels": time_labels,
+            "series": top_series,
+        },
+        "duration_by_model": {
+            "labels": [model for model, _ in model_rows],
+            "avg_ms": [round(total / count, 1) for _, (count, total) in model_rows],
+            "counts": [count for _, (count, _) in model_rows],
+        },
+        "status": status,
+        "endpoints": endpoints,
+    }
 
 
 def _make_handler(
@@ -31,6 +192,10 @@ def _make_handler(
                 self._serve_html()
             elif path == "/api/stats":
                 self._serve_stats()
+            elif path == "/api/entries":
+                self._serve_entries()
+            elif path == "/api/charts":
+                self._serve_charts()
             else:
                 self.send_error(404)
 
@@ -43,8 +208,107 @@ def _make_handler(
             self.wfile.write(content)
 
         def _serve_stats(self) -> None:
-            stats = collector.get_stats()
+            # Aggregate from the backend so history survives restarts;
+            # upstream only reported since-process in-memory counts.
+            # Fall back to the live collector when nothing is persisted yet.
+            stats = self._backend_stats()
+            if not stats["total_requests"]:
+                stats = collector.get_stats()
             body = json.dumps(stats).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _backend_stats(self) -> dict[str, Any]:
+            stats: dict[str, Any] = {
+                "total_requests": 0,
+                "total_tokens": 0,
+                "models": {},
+                "callers": {},
+            }
+            for entry in backend.query({}):
+                stats["total_requests"] += 1
+                stats["total_tokens"] += entry.total_tokens
+                if entry.caller_ip:
+                    stats["callers"][entry.caller_ip] = (
+                        stats["callers"].get(entry.caller_ip, 0) + 1
+                    )
+                model = stats["models"].setdefault(
+                    entry.model, {"prompt": 0, "completion": 0, "requests": 0}
+                )
+                model["prompt"] += entry.prompt_tokens
+                model["completion"] += entry.completion_tokens
+                model["requests"] += 1
+            return stats
+
+        def _serve_entries(self) -> None:
+            # Return the most recent inference requests with per-request
+            # caller IP, paginated so the dashboard can browse history at
+            # volume (this proxy sees thousands of requests a day).
+            params = parse_qs(urlparse(self.path).query)
+            try:
+                limit = min(200, max(1, int(params.get("limit", ["50"])[0])))
+                offset = max(0, int(params.get("offset", ["0"])[0]))
+            except ValueError:
+                self.send_error(400, "Bad Request")
+                return
+
+            count = getattr(backend, "count", None)
+            total = count({}) if callable(count) else len(backend.query({}))
+            try:
+                page = backend.query({}, limit=limit, offset=offset)
+            except TypeError:
+                page = backend.query({})[offset : offset + limit]
+            payload = {
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "entries": [entry.to_dict() for entry in page],
+            }
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _serve_charts(self) -> None:
+            # Series for the dashboard charts across the full log history.
+            # Bucket comes from the client or is inferred from the log span.
+            params = parse_qs(urlparse(self.path).query)
+            requested = params.get("bucket", ["auto"])[0]
+            if requested not in ("auto", *_TIME_BUCKETS):
+                self.send_error(400, "Bad Request")
+                return
+
+            if callable(getattr(backend, "aggregate", None)):
+                if requested == "auto":
+                    probe = backend.aggregate("hour")
+                    bucket = _pick_bucket(probe["time"]["labels"])
+                    data = probe if bucket == "hour" else backend.aggregate(bucket)
+                else:
+                    bucket = requested
+                    data = backend.aggregate(requested)
+            else:
+                entries = backend.query({})
+                if requested == "auto":
+                    probe = _aggregate_entries(entries, "hour")
+                    bucket = _pick_bucket(probe["time"]["labels"])
+                    data = (
+                        probe
+                        if bucket == "hour"
+                        else _aggregate_entries(entries, bucket)
+                    )
+                else:
+                    bucket = requested
+                    data = _aggregate_entries(entries, requested)
+
+            data = _pad_labels(data, bucket)
+            body = json.dumps(data).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
