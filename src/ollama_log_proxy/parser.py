@@ -7,7 +7,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-INFERENCE_ENDPOINTS = {"/api/generate", "/api/chat", "/api/embeddings", "/api/embed"}
+
+INFERENCE_ENDPOINTS = {
+    "/api/generate",
+    "/api/chat",
+    "/api/embeddings",
+    "/api/embed",
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/embeddings",
+    "/v1/messages",
+}
+
 POLL_ENDPOINTS = {"/api/tags", "/api/ps", "/api/version", "/api/show"}
 
 
@@ -75,19 +86,41 @@ def _extract_from_obj(
     if "eval_count" in obj:
         completion_tokens = obj.get("eval_count", 0) or 0
 
-    if "usage" in obj:
+    # Anthropic message_start carries message.usage.input_tokens
+    msg = obj.get("message")
+    if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+        msg_usage = msg["usage"]
+        prompt_tokens = (
+            msg_usage.get("prompt_tokens")
+            or msg_usage.get("input_tokens")
+            or prompt_tokens
+        )
+        completion_tokens = (
+            msg_usage.get("completion_tokens")
+            or msg_usage.get("output_tokens")
+            or completion_tokens
+        )
+
+    if "usage" in obj and isinstance(obj["usage"], dict):
         usage = obj["usage"]
-        prompt_tokens = usage.get("prompt_tokens", prompt_tokens) or prompt_tokens
-        completion_tokens = usage.get("completion_tokens", completion_tokens) or completion_tokens
+        prompt_tokens = (
+            usage.get("prompt_tokens")
+            or usage.get("input_tokens")
+            or prompt_tokens
+        )
+        completion_tokens = (
+            usage.get("completion_tokens")
+            or usage.get("output_tokens")
+            or completion_tokens
+        )
         total_tokens = usage.get("total_tokens", 0) or 0
 
     return prompt_tokens, completion_tokens, total_tokens
 
-
 def extract_usage_from_response(response_bytes: bytes, endpoint: str) -> tuple[int, int, int]:
     """Extract (prompt, completion, total) token counts from an Ollama response.
 
-    Handles both single JSON objects and streaming ndjson responses.
+    Handles single JSON objects, ndjson streaming responses, and SSE streams.
     """
     prompt_tokens = 0
     completion_tokens = 0
@@ -110,11 +143,14 @@ def extract_usage_from_response(response_bytes: bytes, endpoint: str) -> tuple[i
     except json.JSONDecodeError:
         pass
 
-    # Fall back to line-by-line parsing for ndjson streaming responses
-    lines = text.split("\n")
-    for line in lines:
+    # Fall back to line-by-line parsing for ndjson and SSE ("data: {...}") streams
+    for line in text.splitlines():
         line = line.strip()
-        if not line:
+        if not line or line.startswith("event:"):
+            continue
+        if line.startswith("data:"):
+            line = line[5:].strip()
+        if not line or line == "[DONE]":
             continue
         try:
             obj = json.loads(line)
