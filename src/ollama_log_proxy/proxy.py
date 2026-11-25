@@ -91,6 +91,7 @@ def _make_handler(
                 headers["X-Forwarded-For"] = peer_ip
 
             start = time.monotonic()
+            client_disconnected = False
             try:
                 req = Request(
                     target_url, data=body if body else None, headers=headers, method=self.command
@@ -111,8 +112,12 @@ def _make_handler(
                     chunk = response.read(_STREAM_CHUNK_SIZE)
                     if not chunk:
                         break
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        client_disconnected = True
+                        break
                     if request_type == "inference":
                         chunks.append(chunk)
 
@@ -129,14 +134,21 @@ def _make_handler(
                         self.send_header(key, value)
                 self.send_header("Content-Length", str(len(response_body)))
                 self.end_headers()
-                self.wfile.write(response_body)
+                try:
+                    self.wfile.write(response_body)
+                except (BrokenPipeError, ConnectionResetError):
+                    client_disconnected = True
             except (URLError, OSError) as e:
-                self.send_error(502, f"Bad Gateway: {e}")
+                logger.warning("Upstream error for %s: %s", endpoint, e)
+                try:
+                    self.send_error(502, f"Bad Gateway: {e}")
+                except OSError:
+                    pass
                 return
 
             duration_ms = (time.monotonic() - start) * 1000
 
-            if request_type == "inference":
+            if request_type == "inference" and (not client_disconnected or response_body):
                 self._log_async(
                     endpoint, model, status_code, duration_ms, body, response_body, caller_ip
                 )
