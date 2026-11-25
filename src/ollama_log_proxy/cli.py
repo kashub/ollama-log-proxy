@@ -137,6 +137,28 @@ def _handle_serve(args: argparse.Namespace) -> int:
 
     collector = get_collector()
 
+    try:
+        historical_entries = backend.query({})
+        for entry in historical_entries:
+            collector.record_request(
+                entry.model,
+                entry.endpoint,
+                str(entry.status_code),
+                caller_ip=entry.caller_ip,
+            )
+            collector.record_tokens(
+                entry.model,
+                entry.prompt_tokens,
+                entry.completion_tokens,
+            )
+            collector.record_duration(
+                entry.model,
+                entry.duration_ms,
+            )
+        log.info("Seeded %d historical entries into metrics collector", len(historical_entries))
+    except Exception:
+        log.warning("Could not seed historical entries into metrics collector", exc_info=True)
+
     if config.metrics_port:
         start_metrics_server(
             config.metrics_port,
