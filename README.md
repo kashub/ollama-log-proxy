@@ -6,6 +6,16 @@
 
 HTTP reverse proxy for [Ollama](https://ollama.com) that logs every inference call to a configurable backend. Zero-config start with SQLite. Built-in dashboard. Prometheus metrics.
 
+**Docker-specific fork** with additional features:
+
+- **OpenAI-compatible API support** - `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`
+- **Enhanced dashboard** - Time-bucketed charts, caller analytics, pagination, dark/light theme
+- **Metrics seeding** - Historical log entries seeded into metrics on startup
+- **SSE stream handling** - Proper parsing of Server-Sent Events with `event:` and `data:` prefixes
+- **Usage injection** - Injects `stream_options.include_usage` for accurate token counting
+- **Client disconnect handling** - Clean handling of client disconnections during streaming
+- **Threading server** - Uses `ThreadingHTTPServer` for better concurrent request handling
+
 ## Architecture
 
 ```
@@ -52,7 +62,36 @@ Response data is streamed chunk-by-chunk from Ollama to the client in real time.
 - **12-factor config** -- all settings via CLI args or environment variables
 - **Extensible** -- `LogBackend` is a Protocol, bring your own implementation
 
+### Docker Fork Enhancements
+
+| Feature | Description |
+|---------|-------------|
+| OpenAI endpoints | `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` |
+| Time-bucketed charts | Auto, hourly, daily, weekly aggregations |
+| Caller analytics | Top callers, requests over time by IP |
+| Dark/light theme | Toggle dashboard theme with persistence |
+| Pagination | Browse entries in paginated views |
+| Historical seeding | Metrics seeded from existing log data on restart |
+| SSE stream parsing | Handles `event:` and `data:` prefixes in streams |
+| Usage injection | Injects `include_usage` for accurate token counts |
+| Client disconnects | Graceful handling during response streaming |
+| Threading server | `ThreadingHTTPServer` for concurrent request handling |
+
 ## Install
+
+### Docker (fork with enhancements)
+
+```bash
+# Using the docker fork
+docker pull ollama-log-proxy
+
+# Or build locally
+git clone https://github.com/kashub/ollama-log-proxy.git
+cd ollama-log-proxy
+docker build -t ollama-log-proxy .
+```
+
+### Upstream (original)
 
 ```bash
 pip install git+https://github.com/The-Bash/ollama-log-proxy.git
@@ -74,6 +113,16 @@ pip install .
 
 ## Quick Start
 
+### Docker (fork with enhancements)
+
+```bash
+docker run -p 11433:11433 -p 8080:8080 -p 9090:9090 ollama-log-proxy \
+  --ollama-url http://host.docker.internal:11434 \
+  --dashboard 8080 --metrics-port 9090
+```
+
+Open `http://localhost:8080` for the enhanced dashboard with time-bucketed charts, caller analytics, and dark/light theme.
+
 ### 1. Zero-config (SQLite)
 
 ```bash
@@ -90,7 +139,34 @@ ollama-log-proxy --dashboard 8080 --metrics-port 9090
 
 Open `http://localhost:8080` for the dashboard. Prometheus scrapes from `http://localhost:9090/metrics`.
 
-### 3. Docker
+### 3. Docker (fork with enhancements)
+
+```bash
+git clone https://github.com/kashub/ollama-log-proxy.git
+cd ollama-log-proxy
+docker build -t ollama-log-proxy .
+docker run -p 11433:11433 -p 8080:8080 -p 9090:9090 ollama-log-proxy \
+  --ollama-url http://host.docker.internal:11434 \
+  --dashboard 8080 --metrics-port 9090
+```
+
+Or use the included Compose file for a full stack (proxy + Ollama + Grafana):
+
+```bash
+docker compose up -d
+```
+
+This starts Ollama, the proxy, and Grafana:
+
+| Service | Port | Description |
+|---------|------|-------------|
+| Proxy | 11433 | Point your apps here |
+| Dashboard | 8080 | Enhanced dashboard with time-bucketed charts, caller analytics, dark/light theme |
+| Metrics | 9090 | Prometheus endpoint |
+| Grafana | 3000 | Pre-configured dashboards |
+| Ollama | 11434 | Upstream Ollama instance |
+
+### 4. Docker (upstream)
 
 ```bash
 git clone https://github.com/The-Bash/ollama-log-proxy.git
@@ -116,6 +192,20 @@ This starts Ollama, the proxy, and Grafana:
 | Metrics | 9090 | Prometheus endpoint |
 | Grafana | 3000 | Pre-configured dashboards |
 | Ollama | 11434 | Upstream Ollama instance |
+
+## Comparison: Fork vs Upstream
+
+| Feature | Fork (kashub) | Upstream (The-Bash) |
+|---------|---------------|---------------------|
+| OpenAI endpoints | ✅ `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` | ❌ |
+| Enhanced dashboard with charts | ✅ Time-bucketed, caller analytics | ❌ |
+| Dark/light theme toggle | ✅ | ❌ |
+| Metrics seeding from logs | ✅ | ❌ |
+| SSE stream handling | ✅ | ❌ |
+| Usage injection for OpenAI | ✅ | ❌ |
+| Client disconnect handling | ✅ Graceful | ⚠️ Basic |
+| Threading server | ✅ `ThreadingHTTPServer` | ❌ |
+| Time-bucketed aggregation | ✅ `aggregate()` method | ❌ |
 
 ## Usage
 
@@ -175,6 +265,20 @@ curl -H "Authorization: Bearer my-metrics-secret" http://localhost:9090/metrics
 
 When no token is set, the endpoints are open (backward compatible).
 
+### Docker Fork Specific Features
+
+This fork includes additional features not present in the upstream:
+
+| Feature | Description |
+|---------|-------------|
+| OpenAI-compatible endpoints | Supports `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` |
+| Enhanced dashboard | Time-bucketed charts (auto/hour/day/week), caller analytics, pagination, dark/light theme toggle |
+| Metrics seeding | Historical log entries are seeded into metrics collector on startup |
+| SSE stream handling | Proper parsing of Server-Sent Events with `event:` and `data:` prefixes |
+| Usage injection | Automatically injects `stream_options.include_usage` for accurate token counting |
+| Client disconnect handling | Gracefully handles client disconnections during response streaming |
+| Threading server | Uses `ThreadingHTTPServer` for better concurrent request handling |
+
 ### Security Considerations
 
 **Bind address**: By default the proxy binds to `0.0.0.0` (all interfaces). For local-only access, use `--bind 127.0.0.1`.
@@ -228,6 +332,19 @@ ollama-log-proxy report --last 30d --format csv > usage.csv
 | Dependencies | None | psycopg2 | None | None |
 | Endpoint filter | Yes | Yes | No | No |
 
+### SQLite Backend Enhancements (Docker Fork)
+
+The SQLite backend in this fork includes additional aggregation capabilities:
+
+| Feature | Description |
+|---------|-------------|
+| `aggregate()` method | Native time-bucketed aggregation (hour/day/week) |
+| `count()` method | Efficient total entry count |
+| Caller analytics | Per-IP usage aggregation |
+| Duration by model | Average duration tracking per model |
+
+The `aggregate()` method supports bucket sizes: `hour`, `day`, `week`, and `auto` (inferred from log span).
+
 ## Prometheus Metrics
 
 | Metric | Type | Labels | Description |
@@ -240,9 +357,17 @@ ollama-log-proxy report --last 30d --format csv > usage.csv
 
 The proxy classifies requests into three categories:
 
+### Ollama Endpoints
+
 - **Inference** (logged): `/api/generate`, `/api/chat`, `/api/embeddings`, `/api/embed`
 - **Poll** (skipped): `/api/tags`, `/api/ps`, `/api/version`, `/api/show`
 - **Other** (skipped): `/api/pull`, `/api/push`, health checks
+
+### OpenAI-compatible Endpoints (Docker Fork)
+
+- **Inference** (logged): `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`
+
+For OpenAI-compatible endpoints, the fork automatically injects `stream_options.include_usage` to ensure accurate token counting.
 
 ## Custom Backend
 
@@ -268,12 +393,31 @@ class MyBackend:
 ## Development
 
 ```bash
-git clone https://github.com/The-Bash/ollama-log-proxy.git
+# Docker fork
+git clone https://github.com/kashub/ollama-log-proxy.git
 cd ollama-log-proxy
 pip install -e ".[dev]"
 pytest tests/ -v
 ruff check src/ tests/
 ```
+
+### CLI Differences (Docker Fork)
+
+The CLI behavior differs slightly from upstream:
+
+| Feature | Description |
+|---------|-------------|
+| Threading server | Uses `ThreadingHTTPServer` instead of `HTTPServer` |
+| Metrics seeding | Historically stored entries are loaded into metrics collector on startup |
+| Shutdown handling | Uses async shutdown to avoid deadlocks |
+
+### Security Reporting
+
+Security vulnerabilities should be reported through GitHub's Security tab instead of email:
+
+1. Open the repository's **Security** tab
+2. Choose **Report a vulnerability**: https://github.com/kashub/ollama-log-proxy/security/advisories/new
+3. Include: description, steps to reproduce, affected versions, potential impact
 
 ## License
 
