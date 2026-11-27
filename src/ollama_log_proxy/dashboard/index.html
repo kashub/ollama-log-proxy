@@ -17,12 +17,24 @@
             --green: #22c55e;
             --orange: #f97316;
         }
+        [data-theme="light"] {
+            --bg: #f9fafb;
+            --surface: #ffffff;
+            --border: #e5e7eb;
+            --text: #111827;
+            --muted: #6b7280;
+            --accent: #6366f1;
+            --accent-light: #818cf8;
+            --green: #22c55e;
+            --orange: #f97316;
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: var(--bg);
             color: var(--text);
             line-height: 1.6;
+            transition: background-color 0.3s ease, color 0.3s ease;
         }
         .container { max-width: 1600px; margin: 0 auto; padding: 2rem; }
         header {
@@ -36,6 +48,21 @@
         h1 { font-size: 1.5rem; font-weight: 600; }
         h1 span { color: var(--accent-light); }
         .refresh-info { color: var(--muted); font-size: 0.85rem; }
+        .theme-toggle {
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 0.35rem 0.75rem;
+            cursor: pointer;
+            font-size: 0.85rem;
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+            transition: background-color 0.3s ease, border-color 0.3s ease;
+        }
+        .theme-toggle:hover { background: var(--border); }
+        .theme-toggle svg { width: 16px; height: 16px; fill: currentColor; }
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -136,7 +163,14 @@
     <div class="container">
         <header>
             <h1>ollama-log-proxy <span>dashboard</span></h1>
-            <div class="refresh-info">Auto-refreshes every 30s</div>
+            <div style="display:flex;align-items:center;gap:1rem;">
+                <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">
+                    <svg id="theme-icon-moon" viewBox="0 0 24 24" style="display:inline-block"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                    <svg id="theme-icon-sun" viewBox="0 0 24 24" style="display:none"><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"></path></svg>
+                    <span id="theme-text">Light</span>
+                </button>
+                <div class="refresh-info">Auto-refreshes every 30s</div>
+            </div>
         </header>
 
         <div class="stats-grid">
@@ -614,6 +648,40 @@
         setInterval(fetchStats, 30000);
         setInterval(fetchEntries, 30000);
         setInterval(fetchCharts, 30000);
+
+        // Theme toggle functionality
+        function initTheme() {
+            const savedTheme = localStorage.getItem('olp.theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+            updateThemeToggle(savedTheme);
+        }
+
+        function updateThemeToggle(theme) {
+            const toggleBtn = document.getElementById('theme-toggle');
+            const iconMoon = document.getElementById('theme-icon-moon');
+            const iconSun = document.getElementById('theme-icon-sun');
+            const themeText = document.getElementById('theme-text');
+
+            if (theme === 'light') {
+                iconMoon.style.display = 'none';
+                iconSun.style.display = 'inline-block';
+                themeText.textContent = 'Dark';
+            } else {
+                iconMoon.style.display = 'inline-block';
+                iconSun.style.display = 'none';
+                themeText.textContent = 'Light';
+            }
+        }
+
+        document.getElementById('theme-toggle').addEventListener('click', () => {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+            const newTheme = currentTheme === 'light' ? 'dark' : 'light';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('olp.theme', newTheme);
+            updateThemeToggle(newTheme);
+        });
+
+        initTheme();
     </script>
 </body>
 </html>
