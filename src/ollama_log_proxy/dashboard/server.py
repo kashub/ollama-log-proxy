@@ -15,7 +15,7 @@ from ollama_log_proxy.metrics import MetricsCollector, _check_token
 
 _DASHBOARD_HTML = Path(__file__).parent / "index.html"
 
-_TIME_BUCKETS = ("hour", "day", "week")
+_TIME_BUCKETS = ("5m", "15m", "30m", "hour", "day", "week")
 
 
 def _pick_bucket(labels: list[str]) -> str:
@@ -28,6 +28,8 @@ def _pick_bucket(labels: list[str]) -> str:
     except (TypeError, ValueError):
         return "hour"
     span_hours = (last - first).total_seconds() / 3600
+    if span_hours <= 3:
+        return "30m"
     if span_hours <= 48:
         return "hour"
     if span_hours <= 60 * 24:
@@ -41,15 +43,32 @@ def _bucket_label(timestamp: str, bucket: str) -> str:
         dt = datetime.fromisoformat(timestamp)
     except (TypeError, ValueError):
         return timestamp
+    if bucket == "5m":
+        minute = (dt.minute // 5) * 5
+        return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
+    if bucket == "15m":
+        minute = (dt.minute // 15) * 15
+        return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
+    if bucket == "30m":
+        minute = 0 if dt.minute < 30 else 30
+        return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
     if bucket == "hour":
         return dt.strftime("%Y-%m-%dT%H:00")
     if bucket == "day":
         return dt.strftime("%Y-%m-%d")
     iso_year, week, _ = dt.isocalendar()
     return f"{iso_year}-W{week:02d}"
+    return f"{iso_year}-W{week:02d}"
 
 
-_TIME_STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
+_TIME_STEP = {
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "30m": timedelta(minutes=30),
+    "hour": timedelta(hours=1),
+    "day": timedelta(days=1),
+    "week": timedelta(weeks=1),
+}
 
 
 def _iso_week_start(year: int, week: int) -> datetime:
@@ -63,6 +82,9 @@ def _label_start(label: str, bucket: str) -> datetime:
     if bucket == "week":
         year, week = (int(p) for p in label.split("-W"))
         return _iso_week_start(year, week)
+    if bucket in ("5m", "15m", "30m"):
+        dt = datetime.fromisoformat(label)
+        return dt.replace(second=0, microsecond=0)
     return datetime.fromisoformat(label)
 
 
@@ -332,7 +354,10 @@ def _make_handler(
             time_range = params.get("time_range", [""])[0]
             cutoff = self._parse_time_range(time_range)
 
-            if callable(getattr(backend, "aggregate", None)):
+            # SQLite backend only supports hour/day/week natively
+            # Use Python aggregation for finer buckets
+            sqlite_can_aggregate = requested in ("hour", "day", "week", "auto")
+            if callable(getattr(backend, "aggregate", None)) and sqlite_can_aggregate:
                 # For backends with native aggregate(), we need to filter by time
                 # First get all labels from a probe aggregation
                 if requested == "auto":
@@ -353,6 +378,7 @@ def _make_handler(
                     entries = self._filter_entries_by_time(entries, cutoff)
                     data = _aggregate_entries(entries, bucket)
             else:
+                # Use Python-side aggregation for all other cases
                 entries = backend.query({})
                 entries = self._filter_entries_by_time(entries, cutoff)
                 if requested == "auto":
