@@ -15,6 +15,9 @@ HTTP reverse proxy for [Ollama](https://ollama.com) that logs every inference ca
 - **Usage injection** - Injects `stream_options.include_usage` for accurate token counting
 - **Client disconnect handling** - Clean handling of client disconnections during streaming
 - **Threading server** - Uses `ThreadingHTTPServer` for better concurrent request handling
+- **Time range filtering** - Filter all charts and stats by custom time ranges (1h, 6h, 24h, 7d, 30d, 90d)
+- **Fine-grained time buckets** - Display charts with 5m, 15m, 30m, 1h, day, or week intervals
+- **Forever comparison** - View both time-range stats and all-time totals side-by-side
 
 ## Architecture
 
@@ -193,11 +196,42 @@ This starts Ollama, the proxy, and Grafana:
 | Grafana | 3000 | Pre-configured dashboards |
 | Ollama | 11434 | Upstream Ollama instance |
 
+## Dashboard Features
+
+### Time Range Filtering
+Select a custom time range to filter all charts and stats:
+- **All** - Show all historical data
+- **Last 1 hour** / **6 hours** / **24 hours** - Short-term activity
+- **Last 7 days** / **30 days** / **90 days** - Medium-term trends
+
+The time range affects all dashboard views: stats, charts, tables, and caller analytics. Selection is persisted in browser localStorage.
+
+### Fine-Grained Time Buckets
+Choose how to aggregate data over time:
+- **5 min** - 5-minute intervals for detailed analysis
+- **15 min** - 15-minute intervals
+- **30 min** - 30-minute intervals
+- **1 hour** - Hourly aggregation
+- **24 hours** - Daily aggregation
+- **1 week** - Weekly aggregation
+- **Auto** - Automatically selects appropriate bucket size
+
+### Stats Comparison
+Stats cards show both time-range and forever totals:
+```
+Total Requests: 1.5K (50K ▲2.3%)
+                ^^^^^^^  ^^^^^^^^^^^^
+                current   forever (delta)
+```
+
 ## Comparison: Fork vs Upstream
 
 | Feature | Fork (kashub) | Upstream (The-Bash) |
 |---------|---------------|---------------------|
 | OpenAI endpoints | ✅ `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` | ❌ |
+| Time range filtering | ✅ Custom ranges with persistent selection | ❌ |
+| Fine-grained time buckets | ✅ 5m, 15m, 30m, 1h, day, week | ❌ |
+| Forever comparison | ✅ Stats show both time-range and forever | ❌ |
 | Enhanced dashboard with charts | ✅ Time-bucketed, caller analytics | ❌ |
 | Dark/light theme toggle | ✅ | ❌ |
 | Metrics seeding from logs | ✅ | ❌ |
@@ -272,7 +306,9 @@ This fork includes additional features not present in the upstream:
 | Feature | Description |
 |---------|-------------|
 | OpenAI-compatible endpoints | Supports `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` |
-| Enhanced dashboard | Time-bucketed charts (auto/hour/day/week), caller analytics, pagination, dark/light theme toggle |
+| Time range filtering | Filter all charts and stats by custom time ranges (1h, 6h, 24h, 7d, 30d, 90d) |
+| Fine-grained time buckets | Display charts with 5m, 15m, 30m, 1h, day, or week intervals |
+| Forever comparison | View both time-range stats and all-time totals with delta percentage |
 | Metrics seeding | Historical log entries are seeded into metrics collector on startup |
 | SSE stream handling | Proper parsing of Server-Sent Events with `event:` and `data:` prefixes |
 | Usage injection | Automatically injects `stream_options.include_usage` for accurate token counting |
@@ -319,6 +355,15 @@ ollama-log-proxy report --last 24h --format json
 # CSV for spreadsheets
 ollama-log-proxy report --last 30d --format csv > usage.csv
 ```
+
+### Database Storage and Time Buckets
+
+**Important**: The database stores log entries with original timestamps. Time bucketing (hour/day/week) is computed dynamically in memory when you view charts - **no data is modified or deleted**.
+
+Fine-grained bucket sizes (5m, 15m, 30m) work by aggregating from raw entries on-the-fly. This means:
+- All original data remains intact
+- No migration or schema changes needed
+- Any bucket size can be supported through Python aggregation
 
 ## Backend Comparison
 
