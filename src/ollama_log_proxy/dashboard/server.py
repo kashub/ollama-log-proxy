@@ -207,29 +207,17 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(content)
 
-        def _serve_stats(self) -> None:
-            # Aggregate from the backend so history survives restarts;
-            # upstream only reported since-process in-memory counts.
-            # Fall back to the live collector when nothing is persisted yet.
-            stats = self._backend_stats()
-            if not stats["total_requests"]:
-                stats = collector.get_stats()
-            body = json.dumps(stats).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def _backend_stats(self) -> dict[str, Any]:
+        def _backend_stats(self, cutoff: datetime = None) -> dict[str, Any]:
             stats: dict[str, Any] = {
                 "total_requests": 0,
                 "total_tokens": 0,
                 "models": {},
                 "callers": {},
             }
-            for entry in backend.query({}):
+            entries = backend.query({})
+            if cutoff:
+                entries = self._filter_entries_by_time(entries, cutoff)
+            for entry in entries:
                 stats["total_requests"] += 1
                 stats["total_tokens"] += entry.total_tokens
                 if entry.caller_ip:
@@ -244,6 +232,24 @@ def _make_handler(
                 model["requests"] += 1
             return stats
 
+        def _serve_stats(self) -> None:
+            # Aggregate from the backend so history survives restarts;
+            # upstream only reported since-process in-memory counts.
+            # Fall back to the live collector when nothing is persisted yet.
+            params = parse_qs(urlparse(self.path).query)
+            time_range = params.get("time_range", [""])[0]
+            cutoff = self._parse_time_range(time_range)
+            stats = self._backend_stats(cutoff)
+            if not stats["total_requests"]:
+                stats = collector.get_stats()
+            body = json.dumps(stats).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _serve_entries(self) -> None:
             # Return the most recent inference requests with per-request
             # caller IP, paginated so the dashboard can browse history at
@@ -256,12 +262,19 @@ def _make_handler(
                 self.send_error(400, "Bad Request")
                 return
 
+            # Parse time range parameter
+            time_range = params.get("time_range", [""])[0]
+            cutoff = self._parse_time_range(time_range)
+
             count = getattr(backend, "count", None)
-            total = count({}) if callable(count) else len(backend.query({}))
+            all_entries = backend.query({})
+            if cutoff:
+                all_entries = self._filter_entries_by_time(all_entries, cutoff)
+            total = count({}) if callable(count) else len(all_entries)
             try:
-                page = backend.query({}, limit=limit, offset=offset)
+                page = all_entries[offset : offset + limit]
             except TypeError:
-                page = backend.query({})[offset : offset + limit]
+                page = all_entries[offset : offset + limit]
             payload = {
                 "total": total,
                 "limit": limit,
@@ -276,6 +289,28 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(body)
 
+        def _parse_time_range(self, time_range: str) -> datetime:
+            """Parse time range string and return cutoff datetime."""
+            if not time_range:
+                return None
+            try:
+                if time_range.endswith("h"):
+                    hours = int(time_range[:-1])
+                    return datetime.utcnow() - timedelta(hours=hours)
+                elif time_range.endswith("d"):
+                    days = int(time_range[:-1])
+                    return datetime.utcnow() - timedelta(days=days)
+            except (ValueError, TypeError):
+                pass
+            return None
+
+        def _filter_entries_by_time(self, entries: list[Any], cutoff: datetime) -> list[Any]:
+            """Filter entries to only include those after the cutoff."""
+            if not cutoff:
+                return entries
+            cutoff_str = cutoff.isoformat()
+            return [e for e in entries if e.timestamp > cutoff_str]
+
         def _serve_charts(self) -> None:
             # Series for the dashboard charts across the full log history.
             # Bucket comes from the client or is inferred from the log span.
@@ -285,16 +320,33 @@ def _make_handler(
                 self.send_error(400, "Bad Request")
                 return
 
+            # Parse time range parameter
+            time_range = params.get("time_range", [""])[0]
+            cutoff = self._parse_time_range(time_range)
+
             if callable(getattr(backend, "aggregate", None)):
+                # For backends with native aggregate(), we need to filter by time
+                # First get all labels from a probe aggregation
                 if requested == "auto":
                     probe = backend.aggregate("hour")
                     bucket = _pick_bucket(probe["time"]["labels"])
-                    data = probe if bucket == "hour" else backend.aggregate(bucket)
+                    if bucket == "hour":
+                        data = backend.aggregate("hour")
+                    else:
+                        data = backend.aggregate(bucket)
                 else:
                     bucket = requested
                     data = backend.aggregate(requested)
+
+                # Filter the aggregated data if time range is specified
+                if cutoff and data.get("time", {}).get("labels"):
+                    # Filter entries for time-series data
+                    entries = backend.query({})
+                    entries = self._filter_entries_by_time(entries, cutoff)
+                    data = _aggregate_entries(entries, bucket)
             else:
                 entries = backend.query({})
+                entries = self._filter_entries_by_time(entries, cutoff)
                 if requested == "auto":
                     probe = _aggregate_entries(entries, "hour")
                     bucket = _pick_bucket(probe["time"]["labels"])

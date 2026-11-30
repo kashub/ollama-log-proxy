@@ -106,12 +106,13 @@
             cursor: pointer;
         }
         .chart-toggle:hover { color: var(--text); }
-        .bucket-select { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
-        .bucket-select select {
+        .bucket-select, .time-range-select { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; flex-wrap: wrap; }
+        .bucket-select select, .time-range-select select {
             background: var(--bg); color: var(--text);
             border: 1px solid var(--border); border-radius: 6px;
             padding: 0.3rem 0.5rem; font-size: 0.85rem;
         }
+        .time-range-select select { min-width: 100px; }
         .chart-card {
             background: var(--surface);
             border: 1px solid var(--border);
@@ -209,14 +210,28 @@
                 <label class="chart-toggle"><input type="checkbox" data-chart="tokens-model" checked> Tokens by model</label>
                 <label class="chart-toggle"><input type="checkbox" data-chart="reqs-model" checked> Requests by model</label>
             </div>
-            <div class="bucket-select">
-                <label for="bucket-select">Time bucket</label>
-                <select id="bucket-select">
-                    <option value="auto">Auto</option>
-                    <option value="hour">1h</option>
-                    <option value="day">24h</option>
-                    <option value="week">1w</option>
-                </select>
+            <div style="display:flex;align-items:center;gap:1rem;">
+                <div class="time-range-select">
+                    <label for="time-range-select">Time range</label>
+                    <select id="time-range-select">
+                        <option value="">All</option>
+                        <option value="1h">Last 1 hour</option>
+                        <option value="6h">Last 6 hours</option>
+                        <option value="24h">Last 24 hours</option>
+                        <option value="7d">Last 7 days</option>
+                        <option value="30d">Last 30 days</option>
+                        <option value="90d">Last 90 days</option>
+                    </select>
+                </div>
+                <div class="bucket-select">
+                    <label for="bucket-select">Time bucket</label>
+                    <select id="bucket-select">
+                        <option value="auto">Auto</option>
+                        <option value="hour">1h</option>
+                        <option value="day">24h</option>
+                        <option value="week">1w</option>
+                    </select>
+                </div>
             </div>
         </div>
 
@@ -484,8 +499,13 @@
 
         async function fetchCharts() {
             const bucket = localStorage.getItem('olp.bucket') || 'auto';
+            const timeRange = localStorage.getItem('olp.time-range') || '';
             try {
-                const res = await fetch('/api/charts?bucket=' + encodeURIComponent(bucket));
+                let url = '/api/charts?bucket=' + encodeURIComponent(bucket);
+                if (timeRange) {
+                    url += '&time_range=' + encodeURIComponent(timeRange);
+                }
+                const res = await fetch(url);
                 const data = await res.json();
                 updateCharts(data);
             } catch (e) {
@@ -594,6 +614,14 @@
             bucketSel.value = savedBucket;
             bucketSel.addEventListener('change', () => {
                 try { localStorage.setItem('olp.bucket', bucketSel.value); } catch (e) {}
+                fetchCharts();
+            });
+
+            const timeRangeSel = document.getElementById('time-range-select');
+            const savedTimeRange = localStorage.getItem('olp.time-range') || '';
+            timeRangeSel.value = savedTimeRange;
+            timeRangeSel.addEventListener('change', () => {
+                try { localStorage.setItem('olp.time-range', timeRangeSel.value); } catch (e) {}
                 fetchCharts();
             });
         }
