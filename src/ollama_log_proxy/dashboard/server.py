@@ -15,7 +15,7 @@ from ollama_log_proxy.metrics import MetricsCollector, _check_token
 
 _DASHBOARD_HTML = Path(__file__).parent / "index.html"
 
-_TIME_BUCKETS = ("5m", "15m", "30m", "hour", "day", "week")
+_TIME_BUCKETS = ("5m", "15m", "30m", "hour", "1h", "day", "week")
 
 
 def _pick_bucket(labels: list[str]) -> str:
@@ -43,16 +43,16 @@ def _bucket_label(timestamp: str, bucket: str) -> str:
         dt = datetime.fromisoformat(timestamp)
     except (TypeError, ValueError):
         return timestamp
-    if bucket == "5m":
+    if bucket in ("5m", "5 min"):
         minute = (dt.minute // 5) * 5
         return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
-    if bucket == "15m":
+    if bucket in ("15m", "15 min"):
         minute = (dt.minute // 15) * 15
         return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
-    if bucket == "30m":
+    if bucket in ("30m", "30 min"):
         minute = 0 if dt.minute < 30 else 30
         return dt.strftime(f"%Y-%m-%dT%H:{minute:02d}")
-    if bucket == "hour":
+    if bucket in ("hour", "1h", "1 hour"):
         return dt.strftime("%Y-%m-%dT%H:00")
     if bucket == "day":
         return dt.strftime("%Y-%m-%d")
@@ -66,6 +66,7 @@ _TIME_STEP = {
     "15m": timedelta(minutes=15),
     "30m": timedelta(minutes=30),
     "hour": timedelta(hours=1),
+    "1h": timedelta(hours=1),
     "day": timedelta(days=1),
     "week": timedelta(weeks=1),
 }
@@ -82,7 +83,7 @@ def _label_start(label: str, bucket: str) -> datetime:
     if bucket == "week":
         year, week = (int(p) for p in label.split("-W"))
         return _iso_week_start(year, week)
-    if bucket in ("5m", "15m", "30m"):
+    if bucket in ("5m", "15m", "30m", "5 min", "15 min", "30 min", "hour", "1h", "1 hour"):
         dt = datetime.fromisoformat(label)
         return dt.replace(second=0, microsecond=0)
     return datetime.fromisoformat(label)
