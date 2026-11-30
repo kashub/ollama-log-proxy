@@ -431,8 +431,13 @@
         }
 
         async function fetchStats() {
+            const timeRange = localStorage.getItem('olp.time-range') || '';
             try {
-                const res = await fetch('/api/stats');
+                let url = '/api/stats';
+                if (timeRange) {
+                    url += '?time_range=' + encodeURIComponent(timeRange);
+                }
+                const res = await fetch(url);
                 const data = await res.json();
                 updateDashboard(data);
             } catch (e) {
@@ -622,13 +627,37 @@
             timeRangeSel.value = savedTimeRange;
             timeRangeSel.addEventListener('change', () => {
                 try { localStorage.setItem('olp.time-range', timeRangeSel.value); } catch (e) {}
+                fetchStats();
                 fetchCharts();
             });
         }
 
+        function formatWithDelta(current, forever, unit) {
+            if (!forever) return formatNumber(current);
+            const delta = current - forever;
+            const percent = forever > 0 ? ((delta / forever) * 100).toFixed(1) : 0;
+            const arrow = delta > 0 ? '▲' : delta < 0 ? '▼' : '●';
+            const sign = delta > 0 ? '+' : '';
+            const deltaText = delta !== 0 ? ` ${arrow}${sign}${percent}%` : '';
+            return `${formatNumber(current)}<span style="color:var(--muted);font-size:0.75rem"> (${formatNumber(forever)}${deltaText})</span>`;
+        }
+
         function updateDashboard(data) {
-            document.getElementById('total-requests').textContent = formatNumber(data.total_requests || 0);
-            document.getElementById('total-tokens').textContent = formatNumber(data.total_tokens || 0);
+            // Get time-range stats (primary) and forever stats (for comparison)
+            const currentRequests = data.total_requests || 0;
+            const currentTokens = data.total_tokens || 0;
+            const forever = data.forever || {};
+
+            // Update stats cards
+            const requestsHtml = currentRequests !== forever.total_requests
+                ? formatWithDelta(currentRequests, forever.total_requests, 'requests')
+                : `${formatNumber(currentRequests)}<span style="color:var(--muted);font-size:0.75rem"> (forever)</span>`;
+            const tokensHtml = currentTokens !== forever.total_tokens
+                ? formatWithDelta(currentTokens, forever.total_tokens, 'tokens')
+                : `${formatNumber(currentTokens)}<span style="color:var(--muted);font-size:0.75rem"> (forever)</span>`;
+
+            document.getElementById('total-requests').innerHTML = requestsHtml;
+            document.getElementById('total-tokens').innerHTML = tokensHtml;
 
             const models = data.models || {};
             const modelNames = Object.keys(models);

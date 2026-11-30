@@ -239,9 +239,17 @@ def _make_handler(
             params = parse_qs(urlparse(self.path).query)
             time_range = params.get("time_range", [""])[0]
             cutoff = self._parse_time_range(time_range)
+
+            # Get stats for the selected time range
             stats = self._backend_stats(cutoff)
+
+            # Always include forever totals for comparison
+            stats["forever"] = self._backend_stats(None)
+
             if not stats["total_requests"]:
+                # If no time-range stats, fall back to live collector
                 stats = collector.get_stats()
+                stats["forever"] = stats.copy()
             body = json.dumps(stats).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
