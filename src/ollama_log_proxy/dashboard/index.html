@@ -113,6 +113,21 @@
             padding: 0.3rem 0.5rem; font-size: 0.85rem;
         }
         .time-range-select select { min-width: 100px; }
+        .custom-time-range {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 0.5rem 1rem;
+            flex-wrap: wrap;
+        }
+        .custom-time-range input {
+            background: var(--bg); color: var(--text);
+            border: 1px solid var(--border); border-radius: 4px;
+            padding: 0.25rem 0.5rem; font-size: 0.85rem;
+        }
         .chart-card {
             background: var(--surface);
             border: 1px solid var(--border);
@@ -221,7 +236,14 @@
                         <option value="7d">Last 7 days</option>
                         <option value="30d">Last 30 days</option>
                         <option value="90d">Last 90 days</option>
+                        <option value="custom">Custom...</option>
                     </select>
+                </div>
+                <div class="custom-time-range" id="custom-time-range" style="display:none;">
+                    <span style="color:var(--muted);font-size:0.85rem;">From:</span>
+                    <input type="datetime-local" id="time-range-from">
+                    <span style="color:var(--muted);font-size:0.85rem;margin-left:0.5rem;">To:</span>
+                    <input type="datetime-local" id="time-range-to">
                 </div>
                 <div class="bucket-select">
                     <label for="bucket-select">Time bucket</label>
@@ -433,13 +455,37 @@
             return n.toString();
         }
 
+        function formatRangeFromCustom() {
+            const from = document.getElementById('time-range-from').value;
+            const to = document.getElementById('time-range-to').value;
+            if (!from || !to) return null;
+            // Convert to relative range string (e.g., "1h", "7d")
+            const fromTime = new Date(from).getTime();
+            const toTime = new Date(to).getTime();
+            const diffMs = toTime - fromTime;
+            const diffHours = diffMs / (1000 * 60 * 60);
+            const diffDays = diffMs / (1000 * 60 * 60 * 24);
+            
+            if (diffHours <= 1) return null;
+            if (diffHours <= 48) return Math.round(diffHours) + 'h';
+            if (diffDays <= 90) return Math.round(diffDays) + 'd';
+            return null;
+        }
+
         async function fetchStats() {
             const timeRange = localStorage.getItem('olp.time-range') || '';
-            try {
-                let url = '/api/stats';
-                if (timeRange) {
-                    url += '?time_range=' + encodeURIComponent(timeRange);
+            let url = '/api/stats';
+            if (timeRange && timeRange !== 'custom') {
+                url += '?time_range=' + encodeURIComponent(timeRange);
+            } else if (timeRange === 'custom') {
+                // Add custom range as URL parameters
+                const from = document.getElementById('time-range-from').value;
+                const to = document.getElementById('time-range-to').value;
+                if (from && to) {
+                    url += '?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
                 }
+            }
+            try {
                 const res = await fetch(url);
                 const data = await res.json();
                 updateDashboard(data);
@@ -510,8 +556,14 @@
             const timeRange = localStorage.getItem('olp.time-range') || '';
             try {
                 let url = '/api/charts?bucket=' + encodeURIComponent(bucket);
-                if (timeRange) {
+                if (timeRange && timeRange !== 'custom') {
                     url += '&time_range=' + encodeURIComponent(timeRange);
+                } else if (timeRange === 'custom') {
+                    const from = document.getElementById('time-range-from').value;
+                    const to = document.getElementById('time-range-to').value;
+                    if (from && to) {
+                        url += '&from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
+                    }
                 }
                 const res = await fetch(url);
                 const data = await res.json();
@@ -628,10 +680,39 @@
             const timeRangeSel = document.getElementById('time-range-select');
             const savedTimeRange = localStorage.getItem('olp.time-range') || '';
             timeRangeSel.value = savedTimeRange;
+            
+            // Toggle custom range inputs
+            const customRangeDiv = document.getElementById('custom-time-range');
+            if (savedTimeRange === 'custom') {
+                customRangeDiv.style.display = 'flex';
+            } else {
+                customRangeDiv.style.display = 'none';
+            }
+            
             timeRangeSel.addEventListener('change', () => {
                 try { localStorage.setItem('olp.time-range', timeRangeSel.value); } catch (e) {}
+                const customRangeDiv = document.getElementById('custom-time-range');
+                if (timeRangeSel.value === 'custom') {
+                    customRangeDiv.style.display = 'flex';
+                } else {
+                    customRangeDiv.style.display = 'none';
+                }
                 fetchStats();
                 fetchCharts();
+            });
+            
+            // Custom range inputs change handler
+            document.getElementById('time-range-from').addEventListener('change', () => {
+                if (timeRangeSel.value === 'custom') {
+                    fetchStats();
+                    fetchCharts();
+                }
+            });
+            document.getElementById('time-range-to').addEventListener('change', () => {
+                if (timeRangeSel.value === 'custom') {
+                    fetchStats();
+                    fetchCharts();
+                }
             });
         }
 

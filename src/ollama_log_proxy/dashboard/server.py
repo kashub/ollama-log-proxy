@@ -230,6 +230,29 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(content)
 
+        def _backend_stats_from_entries(self, entries: list[Any]) -> dict[str, Any]:
+            """Compute stats from a list of entries (used for custom ranges)."""
+            stats: dict[str, Any] = {
+                "total_requests": 0,
+                "total_tokens": 0,
+                "models": {},
+                "callers": {},
+            }
+            for entry in entries:
+                stats["total_requests"] += 1
+                stats["total_tokens"] += entry.total_tokens
+                if entry.caller_ip:
+                    stats["callers"][entry.caller_ip] = (
+                        stats["callers"].get(entry.caller_ip, 0) + 1
+                    )
+                model = stats["models"].setdefault(
+                    entry.model, {"prompt": 0, "completion": 0, "requests": 0}
+                )
+                model["prompt"] += entry.prompt_tokens
+                model["completion"] += entry.completion_tokens
+                model["requests"] += 1
+            return stats
+
         def _backend_stats(self, cutoff: datetime = None) -> dict[str, Any]:
             stats: dict[str, Any] = {
                 "total_requests": 0,
@@ -260,6 +283,42 @@ def _make_handler(
             # upstream only reported since-process in-memory counts.
             # Fall back to the live collector when nothing is persisted yet.
             params = parse_qs(urlparse(self.path).query)
+            
+            # Check for custom date range first
+            from_str = params.get("from", [""])[0]
+            to_str = params.get("to", [""])[0]
+            
+            cutoff = None
+            if from_str and to_str:
+                from_dt, to_dt = self._parse_custom_range(from_str, to_str)
+                if from_dt and to_dt:
+                    # Return only entries between from and to
+                    entries = backend.query({})
+                    # Filter by time range
+                    from_str_iso = from_dt.isoformat()
+                    to_str_iso = to_dt.isoformat()
+                    entries = [e for e in entries if e.timestamp >= from_str_iso and e.timestamp <= to_str_iso]
+                    
+                    stats = self._backend_stats_from_entries(entries)
+                    stats["custom_range"] = {"from": from_str, "to": to_str}
+                    
+                    # Forever stats are still all entries
+                    stats["forever"] = self._backend_stats(None)
+                    
+                    if not stats["total_requests"]:
+                        stats = collector.get_stats()
+                        stats["forever"] = stats.copy()
+                    
+                    body = json.dumps(stats).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+            
+            # Handle relative time range
             time_range = params.get("time_range", [""])[0]
             cutoff = self._parse_time_range(time_range)
 
@@ -293,14 +352,26 @@ def _make_handler(
                 self.send_error(400, "Bad Request")
                 return
 
-            # Parse time range parameter
-            time_range = params.get("time_range", [""])[0]
-            cutoff = self._parse_time_range(time_range)
-
-            count = getattr(backend, "count", None)
+            # Check for custom date range first
+            from_str = params.get("from", [""])[0]
+            to_str = params.get("to", [""])[0]
+            
             all_entries = backend.query({})
-            if cutoff:
-                all_entries = self._filter_entries_by_time(all_entries, cutoff)
+            
+            if from_str and to_str:
+                from_dt, to_dt = self._parse_custom_range(from_str, to_str)
+                if from_dt and to_dt:
+                    from_str_iso = from_dt.isoformat()
+                    to_str_iso = to_dt.isoformat()
+                    all_entries = [e for e in all_entries if e.timestamp >= from_str_iso and e.timestamp <= to_str_iso]
+            else:
+                # Parse relative time range parameter
+                time_range = params.get("time_range", [""])[0]
+                cutoff = self._parse_time_range(time_range)
+                if cutoff:
+                    all_entries = self._filter_entries_by_time(all_entries, cutoff)
+            
+            count = getattr(backend, "count", None)
             total = count({}) if callable(count) else len(all_entries)
             try:
                 page = all_entries[offset : offset + limit]
@@ -335,6 +406,17 @@ def _make_handler(
                 pass
             return None
 
+        def _parse_custom_range(self, from_str: str, to_str: str) -> tuple[datetime, datetime]:
+            """Parse custom date range from/to parameters."""
+            try:
+                if from_str and to_str:
+                    from_dt = datetime.fromisoformat(from_str.replace('Z', '+00:00').replace('+00:00', ''))
+                    to_dt = datetime.fromisoformat(to_str.replace('Z', '+00:00').replace('+00:00', ''))
+                    return from_dt, to_dt
+            except (ValueError, TypeError):
+                pass
+            return None, None
+
         def _filter_entries_by_time(self, entries: list[Any], cutoff: datetime) -> list[Any]:
             """Filter entries to only include those after the cutoff."""
             if not cutoff:
@@ -351,7 +433,44 @@ def _make_handler(
                 self.send_error(400, "Bad Request")
                 return
 
-            # Parse time range parameter
+            # Check for custom date range first
+            from_str = params.get("from", [""])[0]
+            to_str = params.get("to", [""])[0]
+            
+            if from_str and to_str:
+                from_dt, to_dt = self._parse_custom_range(from_str, to_str)
+                if from_dt and to_dt:
+                    # Query all entries and filter by time range
+                    entries = backend.query({})
+                    from_str_iso = from_dt.isoformat()
+                    to_str_iso = to_dt.isoformat()
+                    entries = [e for e in entries if e.timestamp >= from_str_iso and e.timestamp <= to_str_iso]
+                    
+                    # For custom ranges, use Python aggregation
+                    if requested == "auto":
+                        probe = _aggregate_entries(entries, "hour")
+                        bucket = _pick_bucket(probe["time"]["labels"])
+                        data = (
+                            probe
+                            if bucket == "hour"
+                            else _aggregate_entries(entries, bucket)
+                        )
+                    else:
+                        bucket = requested
+                        data = _aggregate_entries(entries, requested)
+                    
+                    data = _pad_labels(data, bucket)
+                    data["custom_range"] = {"from": from_str, "to": to_str}
+                    body = json.dumps(data).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+            
+            # Parse relative time range parameter
             time_range = params.get("time_range", [""])[0]
             cutoff = self._parse_time_range(time_range)
 
