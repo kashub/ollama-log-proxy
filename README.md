@@ -203,6 +203,7 @@ Select a custom time range to filter all charts and stats:
 - **All** - Show all historical data
 - **Last 1 hour** / **6 hours** / **24 hours** - Short-term activity
 - **Last 7 days** / **30 days** / **90 days** - Medium-term trends
+- **Custom...** - Select custom date/time range with native browser date/time pickers
 
 The time range affects all dashboard views: stats, charts, tables, and caller analytics. Selection is persisted in browser localStorage.
 
@@ -229,7 +230,7 @@ Total Requests: 1.5K (50K ▲2.3%)
 | Feature | Fork (kashub) | Upstream (The-Bash) |
 |---------|---------------|---------------------|
 | OpenAI endpoints | ✅ `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` | ❌ |
-| Time range filtering | ✅ Custom ranges with persistent selection | ❌ |
+| Time range filtering | ✅ Predefined + custom date/time pickers | ❌ |
 | Fine-grained time buckets | ✅ 5m, 15m, 30m, 1h, day, week | ❌ |
 | Forever comparison | ✅ Stats show both time-range and forever | ❌ |
 | Enhanced dashboard with charts | ✅ Time-bucketed, caller analytics | ❌ |
@@ -306,9 +307,10 @@ This fork includes additional features not present in the upstream:
 | Feature | Description |
 |---------|-------------|
 | OpenAI-compatible endpoints | Supports `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` |
-| Time range filtering | Filter all charts and stats by custom time ranges (1h, 6h, 24h, 7d, 30d, 90d) |
+| Time range filtering | Filter all charts and stats by predefined ranges (1h, 6h, 24h, 7d, 30d, 90d) or custom date/time ranges |
 | Fine-grained time buckets | Display charts with 5m, 15m, 30m, 1h, day, or week intervals |
 | Forever comparison | View both time-range stats and all-time totals with delta percentage |
+| Custom date/time pickers | Select custom date ranges with native browser date/time pickers |
 | Metrics seeding | Historical log entries are seeded into metrics collector on startup |
 | SSE stream handling | Proper parsing of Server-Sent Events with `event:` and `data:` prefixes |
 | Usage injection | Automatically injects `stream_options.include_usage` for accurate token counting |
@@ -358,12 +360,13 @@ ollama-log-proxy report --last 30d --format csv > usage.csv
 
 ### Database Storage and Time Buckets
 
-**Important**: The database stores log entries with original timestamps. Time bucketing (hour/day/week) is computed dynamically in memory when you view charts - **no data is modified or deleted**.
+**Important**: The database stores log entries with original timestamps. Time bucketing (hour/day/week) and custom range filtering are computed dynamically in memory when you view charts - **no data is modified or deleted**.
 
-Fine-grained bucket sizes (5m, 15m, 30m) work by aggregating from raw entries on-the-fly. This means:
+Fine-grained bucket sizes (5m, 15m, 30m) work by aggregating from raw entries on-the-fly. Custom date ranges work similarly by filtering entries between the selected dates. This means:
 - All original data remains intact
 - No migration or schema changes needed
 - Any bucket size can be supported through Python aggregation
+- Custom date ranges work across all time buckets
 
 ## Backend Comparison
 
