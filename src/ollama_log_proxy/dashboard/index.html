@@ -186,6 +186,10 @@
                     <span id="theme-text">Light</span>
                 </button>
                 <div class="refresh-info">Auto-refreshes every 30s</div>
+                <label class="theme-toggle" style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                    <input type="checkbox" id="resolve-names-toggle">
+                    <span>Resolve caller names</span>
+                </label>
             </div>
         </header>
 
@@ -475,15 +479,18 @@
         async function fetchStats() {
             const timeRange = localStorage.getItem('olp.time-range') || '';
             let url = '/api/stats';
+            const resolveNames = document.getElementById('resolve-names-toggle').checked;
             if (timeRange && timeRange !== 'custom') {
-                url += '?time_range=' + encodeURIComponent(timeRange);
+                url += '?time_range=' + encodeURIComponent(timeRange) + '&resolve_names=' + resolveNames;
             } else if (timeRange === 'custom') {
                 // Add custom range as URL parameters
                 const from = document.getElementById('time-range-from').value;
                 const to = document.getElementById('time-range-to').value;
                 if (from && to) {
-                    url += '?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
+                    url += '?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to) + '&resolve_names=' + resolveNames;
                 }
+            } else {
+                url += '?resolve_names=' + resolveNames;
             }
             try {
                 const res = await fetch(url);
@@ -509,8 +516,21 @@
         }
 
         async function fetchEntries() {
+            const resolveNames = document.getElementById('resolve-names-toggle').checked;
+            const timeRange = localStorage.getItem('olp.time-range') || '';
+            let url = `/api/entries?limit=${ENTRIES_PER_PAGE}&offset=${entriesOffset}`;
+            if (timeRange && timeRange !== 'custom') {
+                url += '&time_range=' + encodeURIComponent(timeRange);
+            } else if (timeRange === 'custom') {
+                const from = document.getElementById('time-range-from').value;
+                const to = document.getElementById('time-range-to').value;
+                if (from && to) {
+                    url += '&from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
+                }
+            }
+            url += '&resolve_names=' + resolveNames;
             try {
-                const res = await fetch(`/api/entries?limit=${ENTRIES_PER_PAGE}&offset=${entriesOffset}`);
+                const res = await fetch(url);
                 const data = await res.json();
                 updateEntries(data);
             } catch (e) {
@@ -521,6 +541,7 @@
         function updateEntries(data) {
             const entries = data.entries || [];
             const total = data.total || 0;
+            const resolveNames = document.getElementById('resolve-names-toggle').checked;
             const body = document.getElementById('entries-table');
             const empty = document.getElementById('entries-empty');
             const prev = document.getElementById('entries-prev');
@@ -539,21 +560,24 @@
                 next.disabled = end >= total;
                 range.textContent = `Showing ${start.toLocaleString()} to ${end.toLocaleString()} of ${total.toLocaleString()}`;
                 empty.style.display = 'none';
-                body.innerHTML = entries.map(e => `
-                    <tr>
+                body.innerHTML = entries.map(e => {
+                    const callerDisplay = resolveNames && e.caller_hostname ? e.caller_hostname : e.caller_ip;
+                    return `<tr>
                         <td>${formatTime(e.timestamp)}</td>
-                        <td>${esc(e.caller_ip)}</td>
+                        <td>${esc(callerDisplay)}</td>
                         <td>${esc(e.model)}</td>
                         <td>${esc(e.endpoint)}</td>
                         <td>${e.status_code}</td>
                         <td>${formatDuration(e.duration_ms)}</td>
-                    </tr>`).join('');
+                    </tr>`;
+                }).join('');
             }
         }
 
         async function fetchCharts() {
             const bucket = localStorage.getItem('olp.bucket') || 'auto';
             const timeRange = localStorage.getItem('olp.time-range') || '';
+            const resolveNames = document.getElementById('resolve-names-toggle').checked;
             try {
                 let url = '/api/charts?bucket=' + encodeURIComponent(bucket);
                 if (timeRange && timeRange !== 'custom') {
@@ -565,6 +589,7 @@
                         url += '&from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to);
                     }
                 }
+                url += '&resolve_names=' + resolveNames;
                 const res = await fetch(url);
                 const data = await res.json();
                 updateCharts(data);
@@ -698,6 +723,17 @@
                     customRangeDiv.style.display = 'none';
                 }
                 fetchStats();
+                fetchCharts();
+            });
+
+            // Resolve caller names toggle
+            const resolveNamesToggle = document.getElementById('resolve-names-toggle');
+            const savedResolveNames = localStorage.getItem('olp.resolve-names') === 'true';
+            resolveNamesToggle.checked = savedResolveNames;
+            resolveNamesToggle.addEventListener('change', () => {
+                try { localStorage.setItem('olp.resolve-names', resolveNamesToggle.checked); } catch (e) {}
+                fetchStats();
+                fetchEntries();
                 fetchCharts();
             });
             

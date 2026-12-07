@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,8 +13,27 @@ from urllib.parse import parse_qs, urlparse
 
 from ollama_log_proxy.backends import LogBackend
 from ollama_log_proxy.metrics import MetricsCollector, _check_token
+from ollama_log_proxy.parser import LogEntry
 
 _DASHBOARD_HTML = Path(__file__).parent / "index.html"
+
+# Hostname cache to avoid repeated lookups
+_hostname_cache: dict[str, str] = {}
+
+def _resolve_hostname(ip: str) -> str:
+    """Resolve IP address to hostname, with caching."""
+    if not ip:
+        return ip
+    if ip in _hostname_cache:
+        return _hostname_cache[ip]
+    try:
+        hostname = socket.gethostbyaddr(ip)[0]
+        _hostname_cache[ip] = hostname
+        return hostname
+    except (socket.herror, socket.gaierror):
+        # Cache the failure so we don't retry invalid IPs
+        _hostname_cache[ip] = ip
+        return ip
 
 _TIME_BUCKETS = ("5m", "15m", "30m", "hour", "1h", "day", "week")
 
@@ -132,7 +152,7 @@ def _pad_labels(data: dict, bucket: str) -> dict:
     return data
 
 
-def _aggregate_entries(entries: list[Any], bucket: str) -> dict[str, Any]:
+def _aggregate_entries(entries: list[Any], bucket: str, resolve_names: bool = False) -> dict[str, Any]:
     """Python-side aggregation for backends without a native aggregate()."""
     time_buckets: dict[str, list] = {}
     callers: dict[str, int] = {}
@@ -148,8 +168,10 @@ def _aggregate_entries(entries: list[Any], bucket: str) -> dict[str, Any]:
         cell[1] += entry.total_tokens
         cell[2] += entry.duration_ms
         if entry.caller_ip:
-            callers[entry.caller_ip] = callers.get(entry.caller_ip, 0) + 1
-            ip_labels = caller_time.setdefault(entry.caller_ip, {})
+            # Resolve IP to hostname if requested
+            ip_key = _resolve_hostname(entry.caller_ip) if resolve_names else entry.caller_ip
+            callers[ip_key] = callers.get(ip_key, 0) + 1
+            ip_labels = caller_time.setdefault(ip_key, {})
             ip_labels[label] = ip_labels.get(label, 0) + 1
         model = models.setdefault(entry.model, [0, 0.0])
         model[0] += 1
@@ -230,6 +252,18 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(content)
 
+        def _resolve_names_flag(self) -> bool:
+            """Check if resolve names is enabled from request params."""
+            params = parse_qs(urlparse(self.path).query)
+            return params.get("resolve_names", ["false"])[0].lower() == "true"
+
+        def _resolve_caller_names(self, callers: dict[str, int]) -> dict[str, int]:
+            """Resolve caller IPs to hostnames if the resolve_names flag is set."""
+            resolve = self._resolve_names_flag()
+            if not resolve:
+                return callers
+            return {_resolve_hostname(ip): count for ip, count in callers.items()}
+
         def _backend_stats_from_entries(self, entries: list[Any]) -> dict[str, Any]:
             """Compute stats from a list of entries (used for custom ranges)."""
             stats: dict[str, Any] = {
@@ -251,6 +285,8 @@ def _make_handler(
                 model["prompt"] += entry.prompt_tokens
                 model["completion"] += entry.completion_tokens
                 model["requests"] += 1
+            # Resolve caller IPs to hostnames if requested
+            stats["callers"] = self._resolve_caller_names(stats["callers"])
             return stats
 
         def _backend_stats(self, cutoff: datetime = None) -> dict[str, Any]:
@@ -276,6 +312,8 @@ def _make_handler(
                 model["prompt"] += entry.prompt_tokens
                 model["completion"] += entry.completion_tokens
                 model["requests"] += 1
+            # Resolve caller IPs to hostnames if requested
+            stats["callers"] = self._resolve_caller_names(stats["callers"])
             return stats
 
         def _serve_stats(self) -> None:
@@ -340,6 +378,36 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(body)
 
+        def _resolve_entries_hostnames(self, entries: list[Any]) -> list[Any]:
+            """Resolve IP addresses to hostnames for entries."""
+            resolve = self._resolve_names_flag()
+            if not resolve:
+                return entries
+            # Create a new list with resolved hostnames
+            result = []
+            for entry in entries:
+                if entry.caller_ip and entry.caller_ip not in _hostname_cache:
+                    # Pre-populate cache for entries
+                    _resolve_hostname(entry.caller_ip)
+                hostname = _hostname_cache.get(entry.caller_ip, entry.caller_ip)
+                # Create a new entry with the hostname
+                new_entry = LogEntry(
+                    timestamp=entry.timestamp,
+                    caller_ip=entry.caller_ip,
+                    caller_hostname=hostname,
+                    model=entry.model,
+                    endpoint=entry.endpoint,
+                    request_type=entry.request_type,
+                    status_code=entry.status_code,
+                    duration_ms=entry.duration_ms,
+                    prompt_tokens=entry.prompt_tokens,
+                    completion_tokens=entry.completion_tokens,
+                    total_tokens=entry.total_tokens,
+                    metadata=entry.metadata
+                )
+                result.append(new_entry)
+            return result
+
         def _serve_entries(self) -> None:
             # Return the most recent inference requests with per-request
             # caller IP, paginated so the dashboard can browse history at
@@ -377,6 +445,8 @@ def _make_handler(
                 page = all_entries[offset : offset + limit]
             except TypeError:
                 page = all_entries[offset : offset + limit]
+            # Resolve hostnames if requested
+            page = self._resolve_entries_hostnames(page)
             payload = {
                 "total": total,
                 "limit": limit,
@@ -447,17 +517,18 @@ def _make_handler(
                     entries = [e for e in entries if e.timestamp >= from_str_iso and e.timestamp <= to_str_iso]
                     
                     # For custom ranges, use Python aggregation
+                    resolve = self._resolve_names_flag()
                     if requested == "auto":
-                        probe = _aggregate_entries(entries, "hour")
+                        probe = _aggregate_entries(entries, "hour", resolve)
                         bucket = _pick_bucket(probe["time"]["labels"])
                         data = (
                             probe
                             if bucket == "hour"
-                            else _aggregate_entries(entries, bucket)
+                            else _aggregate_entries(entries, bucket, resolve)
                         )
                     else:
                         bucket = requested
-                        data = _aggregate_entries(entries, requested)
+                        data = _aggregate_entries(entries, requested, resolve)
                     
                     data = _pad_labels(data, bucket)
                     data["custom_range"] = {"from": from_str, "to": to_str}
@@ -496,22 +567,24 @@ def _make_handler(
                     # Filter entries for time-series data
                     entries = backend.query({})
                     entries = self._filter_entries_by_time(entries, cutoff)
-                    data = _aggregate_entries(entries, bucket)
+                    resolve = self._resolve_names_flag()
+                    data = _aggregate_entries(entries, bucket, resolve)
             else:
                 # Use Python-side aggregation for all other cases
                 entries = backend.query({})
                 entries = self._filter_entries_by_time(entries, cutoff)
+                resolve = self._resolve_names_flag()
                 if requested == "auto":
-                    probe = _aggregate_entries(entries, "hour")
+                    probe = _aggregate_entries(entries, "hour", resolve)
                     bucket = _pick_bucket(probe["time"]["labels"])
                     data = (
                         probe
                         if bucket == "hour"
-                        else _aggregate_entries(entries, bucket)
+                        else _aggregate_entries(entries, bucket, resolve)
                     )
                 else:
                     bucket = requested
-                    data = _aggregate_entries(entries, requested)
+                    data = _aggregate_entries(entries, requested, resolve)
 
             data = _pad_labels(data, bucket)
             body = json.dumps(data).encode("utf-8")

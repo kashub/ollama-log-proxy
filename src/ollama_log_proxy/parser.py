@@ -36,6 +36,7 @@ class LogEntry:
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+    caller_hostname: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +44,7 @@ class LogEntry:
         return {
             "timestamp": self.timestamp,
             "caller_ip": self.caller_ip,
+            "caller_hostname": self.caller_hostname,
             "model": self.model,
             "endpoint": self.endpoint,
             "request_type": self.request_type,
