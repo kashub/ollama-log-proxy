@@ -9,7 +9,7 @@ HTTP reverse proxy for [Ollama](https://ollama.com) that logs every inference ca
 **Docker-specific fork** with additional features:
 
 - **OpenAI-compatible API support** - `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`
-- **Enhanced dashboard** - Time-bucketed charts, caller analytics, pagination, dark/light theme
+- **Enhanced dashboard** - Time-bucketed charts, caller analytics, pagination, dark/light theme, hostname resolution
 - **Metrics seeding** - Historical log entries seeded into metrics on startup
 - **SSE stream handling** - Proper parsing of Server-Sent Events with `event:` and `data:` prefixes
 - **Usage injection** - Injects `stream_options.include_usage` for accurate token counting
@@ -72,6 +72,7 @@ Response data is streamed chunk-by-chunk from Ollama to the client in real time.
 | OpenAI endpoints | `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages` |
 | Time-bucketed charts | Auto, hourly, daily, weekly aggregations |
 | Caller analytics | Top callers, requests over time by IP |
+| Hostname resolution | Resolve caller IPs to hostnames with caching |
 | Dark/light theme | Toggle dashboard theme with persistence |
 | Pagination | Browse entries in paginated views |
 | Historical seeding | Metrics seeded from existing log data on restart |
@@ -124,7 +125,7 @@ docker run -p 11433:11433 -p 8080:8080 -p 9090:9090 ollama-log-proxy \
   --dashboard 8080 --metrics-port 9090
 ```
 
-Open `http://localhost:8080` for the enhanced dashboard with time-bucketed charts, caller analytics, and dark/light theme.
+Open `http://localhost:8080` for the enhanced dashboard with time-bucketed charts, caller analytics, dark/light theme, and hostname resolution.
 
 ### 1. Zero-config (SQLite)
 
@@ -164,7 +165,7 @@ This starts Ollama, the proxy, and Grafana:
 | Service | Port | Description |
 |---------|------|-------------|
 | Proxy | 11433 | Point your apps here |
-| Dashboard | 8080 | Enhanced dashboard with time-bucketed charts, caller analytics, dark/light theme |
+| Dashboard | 8080 | Enhanced dashboard with time-bucketed charts, caller analytics, dark/light theme, hostname resolution |
 | Metrics | 9090 | Prometheus endpoint |
 | Grafana | 3000 | Pre-configured dashboards |
 | Ollama | 11434 | Upstream Ollama instance |
@@ -191,12 +192,19 @@ This starts Ollama, the proxy, and Grafana:
 | Service | Port | Description |
 |---------|------|-------------|
 | Proxy | 11433 | Point your apps here |
-| Dashboard | 8080 | Built-in usage dashboard |
+| Dashboard | 8080 | Built-in usage dashboard with hostname resolution |
 | Metrics | 9090 | Prometheus endpoint |
 | Grafana | 3000 | Pre-configured dashboards |
 | Ollama | 11434 | Upstream Ollama instance |
 
 ## Dashboard Features
+
+### Hostname Resolution
+When the **Resolve caller names** checkbox is enabled, the dashboard resolves IP addresses to hostnames using DNS lookups:
+- Automatically displays hostnames like `nas`, `hermes.proxy-net` instead of IPs
+- Uses caching to avoid repeated DNS queries for the same IP
+- Falls back to showing the IP address if DNS lookup fails
+- Selection is persisted in browser localStorage
 
 ### Time Range Filtering
 Select a custom time range to filter all charts and stats:
@@ -234,6 +242,7 @@ Total Requests: 1.5K (50K ▲2.3%)
 | Fine-grained time buckets | ✅ 5m, 15m, 30m, 1h, day, week | ❌ |
 | Forever comparison | ✅ Stats show both time-range and forever | ❌ |
 | Enhanced dashboard with charts | ✅ Time-bucketed, caller analytics | ❌ |
+| Hostname resolution | ✅ IP to hostname resolution with caching | ❌ |
 | Dark/light theme toggle | ✅ | ❌ |
 | Metrics seeding from logs | ✅ | ❌ |
 | SSE stream handling | ✅ | ❌ |
@@ -316,6 +325,7 @@ This fork includes additional features not present in the upstream:
 | Usage injection | Automatically injects `stream_options.include_usage` for accurate token counting |
 | Client disconnect handling | Gracefully handles client disconnections during response streaming |
 | Threading server | Uses `ThreadingHTTPServer` for better concurrent request handling |
+| Hostname resolution | Resolve caller IPs to hostnames (e.g., `nas`, `hermes.proxy-net`) with DNS caching |
 
 ### Security Considerations
 
