@@ -156,6 +156,7 @@ def _aggregate_entries(entries: list[Any], bucket: str, resolve_names: bool = Fa
     """Python-side aggregation for backends without a native aggregate()."""
     time_buckets: dict[str, list] = {}
     callers: dict[str, int] = {}
+    caller_tokens: dict[str, dict[str, int]] = {}
     caller_time: dict[str, dict[str, int]] = {}
     models: dict[str, list] = {}
     status: dict[str, int] = {}
@@ -171,6 +172,10 @@ def _aggregate_entries(entries: list[Any], bucket: str, resolve_names: bool = Fa
             # Resolve IP to hostname if requested
             ip_key = _resolve_hostname(entry.caller_ip) if resolve_names else entry.caller_ip
             callers[ip_key] = callers.get(ip_key, 0) + 1
+            # Track tokens per caller
+            token_entry = caller_tokens.setdefault(ip_key, {"prompt": 0, "completion": 0})
+            token_entry["prompt"] += entry.prompt_tokens
+            token_entry["completion"] += entry.completion_tokens
             ip_labels = caller_time.setdefault(ip_key, {})
             ip_labels[label] = ip_labels.get(label, 0) + 1
         model = models.setdefault(entry.model, [0, 0.0])
@@ -210,6 +215,7 @@ def _aggregate_entries(entries: list[Any], bucket: str, resolve_names: bool = Fa
             "labels": time_labels,
             "series": top_series,
         },
+        "caller_tokens": caller_tokens,
         "duration_by_model": {
             "labels": [model for model, _ in model_rows],
             "avg_ms": [round(total / count, 1) for _, (count, total) in model_rows],
@@ -271,6 +277,7 @@ def _make_handler(
                 "total_tokens": 0,
                 "models": {},
                 "callers": {},
+                "caller_tokens": {},
             }
             for entry in entries:
                 stats["total_requests"] += 1
@@ -279,6 +286,10 @@ def _make_handler(
                     stats["callers"][entry.caller_ip] = (
                         stats["callers"].get(entry.caller_ip, 0) + 1
                     )
+                    # Track tokens per caller
+                    token_entry = stats["caller_tokens"].setdefault(entry.caller_ip, {"prompt": 0, "completion": 0})
+                    token_entry["prompt"] += entry.prompt_tokens
+                    token_entry["completion"] += entry.completion_tokens
                 model = stats["models"].setdefault(
                     entry.model, {"prompt": 0, "completion": 0, "requests": 0}
                 )
@@ -287,6 +298,13 @@ def _make_handler(
                 model["requests"] += 1
             # Resolve caller IPs to hostnames if requested
             stats["callers"] = self._resolve_caller_names(stats["callers"])
+            # Also resolve caller_tokens keys if needed
+            if self._resolve_names_flag():
+                new_tokens = {}
+                for ip, tokens in stats["caller_tokens"].items():
+                    hostname = _resolve_hostname(ip)
+                    new_tokens[hostname] = tokens
+                stats["caller_tokens"] = new_tokens
             return stats
 
         def _backend_stats(self, cutoff: datetime = None) -> dict[str, Any]:
@@ -295,6 +313,7 @@ def _make_handler(
                 "total_tokens": 0,
                 "models": {},
                 "callers": {},
+                "caller_tokens": {},
             }
             entries = backend.query({})
             if cutoff:
@@ -306,6 +325,10 @@ def _make_handler(
                     stats["callers"][entry.caller_ip] = (
                         stats["callers"].get(entry.caller_ip, 0) + 1
                     )
+                    # Track tokens per caller
+                    token_entry = stats["caller_tokens"].setdefault(entry.caller_ip, {"prompt": 0, "completion": 0})
+                    token_entry["prompt"] += entry.prompt_tokens
+                    token_entry["completion"] += entry.completion_tokens
                 model = stats["models"].setdefault(
                     entry.model, {"prompt": 0, "completion": 0, "requests": 0}
                 )
@@ -314,6 +337,13 @@ def _make_handler(
                 model["requests"] += 1
             # Resolve caller IPs to hostnames if requested
             stats["callers"] = self._resolve_caller_names(stats["callers"])
+            # Also resolve caller_tokens keys if needed
+            if self._resolve_names_flag():
+                new_tokens = {}
+                for ip, tokens in stats["caller_tokens"].items():
+                    hostname = _resolve_hostname(ip)
+                    new_tokens[hostname] = tokens
+                stats["caller_tokens"] = new_tokens
             return stats
 
         def _serve_stats(self) -> None:

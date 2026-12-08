@@ -349,6 +349,8 @@
                     <tr>
                         <th>IP</th>
                         <th>Requests</th>
+                        <th>Prompt Tokens</th>
+                        <th>Completion Tokens</th>
                     </tr>
                 </thead>
                 <tbody id="callers-table"></tbody>
@@ -645,7 +647,7 @@
             chartSet('endpoints', sortedEps.map(([e]) => e), sortedEps.map(([, n]) => n));
 
             updateCallersTime(data);
-            updateCallers(callers);
+            updateCallers(callers, data.caller_tokens || {});
         }
 
         function updateCallersTime(data) {
@@ -664,7 +666,7 @@
             c.update();
         }
 
-        function updateCallers(callers) {
+        function updateCallers(callers, callerTokens) {
             const rows = Object.entries(callers).sort((a, b) => b[1] - a[1]);
             const cbody = document.getElementById('callers-table');
             const cempty = document.getElementById('callers-empty');
@@ -673,7 +675,10 @@
                 cbody.innerHTML = '';
             } else {
                 cempty.style.display = 'none';
-                cbody.innerHTML = rows.map(([ip, n]) => `<tr><td>${esc(ip) || '(unknown)'}</td><td>${n}</td></tr>`).join('');
+                cbody.innerHTML = rows.map(([ip, n]) => {
+                    const tokens = callerTokens[ip] || { prompt: 0, completion: 0 };
+                    return `<tr><td>${esc(ip) || '(unknown)'}</td><td>${n}</td><td>${formatNumber(tokens.prompt || 0)}</td><td>${formatNumber(tokens.completion || 0)}</td></tr>`;
+                }).join('');
             }
         }
 
