@@ -325,6 +325,15 @@
                 <button id="entries-prev">Prev</button>
                 <span id="entries-range"></span>
                 <button id="entries-next">Next</button>
+                <div class="bucket-select">
+                    <label for="entries-per-page">Rows per page</label>
+                    <select id="entries-per-page">
+                        <option value="10">10</option>
+                        <option value="25">25</option>
+                        <option value="50" selected>50</option>
+                        <option value="100">100</option>
+                    </select>
+                </div>
             </div>
             <table>
                 <thead>
@@ -365,6 +374,7 @@
         const charts = {};
         const ENTRIES_PER_PAGE = 50;
         let entriesOffset = 0;
+        let entriesTotal = 0;
 
         function initCharts() {
             const defaults = Chart.defaults;
@@ -519,8 +529,9 @@
 
         async function fetchEntries() {
             const resolveNames = document.getElementById('resolve-names-toggle').checked;
+            const entriesPerPage = parseInt(document.getElementById('entries-per-page').value) || ENTRIES_PER_PAGE;
             const timeRange = localStorage.getItem('olp.time-range') || '';
-            let url = `/api/entries?limit=${ENTRIES_PER_PAGE}&offset=${entriesOffset}`;
+            let url = `/api/entries?limit=${entriesPerPage}&offset=${entriesOffset}`;
             if (timeRange && timeRange !== 'custom') {
                 url += '&time_range=' + encodeURIComponent(timeRange);
             } else if (timeRange === 'custom') {
@@ -534,15 +545,16 @@
             try {
                 const res = await fetch(url);
                 const data = await res.json();
-                updateEntries(data);
+                entriesTotal = data.total || 0;
+                updateEntries(data, entriesPerPage);
             } catch (e) {
                 console.error('Failed to fetch entries:', e);
             }
         }
 
-        function updateEntries(data) {
+        function updateEntries(data, entriesPerPage) {
             const entries = data.entries || [];
-            const total = data.total || 0;
+            const total = entriesTotal || 0;
             const resolveNames = document.getElementById('resolve-names-toggle').checked;
             const body = document.getElementById('entries-table');
             const empty = document.getElementById('entries-empty');
@@ -755,6 +767,16 @@
                     fetchCharts();
                 }
             });
+
+            // Page size selector handler
+            const entriesPerPageSel = document.getElementById('entries-per-page');
+            const savedEntriesPerPage = localStorage.getItem('olp.entries-per-page') || '50';
+            entriesPerPageSel.value = savedEntriesPerPage;
+            entriesPerPageSel.addEventListener('change', () => {
+                try { localStorage.setItem('olp.entries-per-page', entriesPerPageSel.value); } catch (e) {}
+                entriesOffset = 0;
+                fetchEntries();
+            });
         }
 
         function formatWithDelta(current, forever, unit) {
@@ -818,13 +840,15 @@
         fetchEntries();
         fetchCharts();
         document.getElementById('entries-prev').addEventListener('click', () => {
-            if (entriesOffset >= ENTRIES_PER_PAGE) {
-                entriesOffset -= ENTRIES_PER_PAGE;
+            const entriesPerPage = parseInt(document.getElementById('entries-per-page').value) || ENTRIES_PER_PAGE;
+            if (entriesOffset >= entriesPerPage) {
+                entriesOffset -= entriesPerPage;
                 fetchEntries();
             }
         });
         document.getElementById('entries-next').addEventListener('click', () => {
-            entriesOffset += ENTRIES_PER_PAGE;
+            const entriesPerPage = parseInt(document.getElementById('entries-per-page').value) || ENTRIES_PER_PAGE;
+            entriesOffset += entriesPerPage;
             fetchEntries();
         });
         setInterval(fetchStats, 30000);

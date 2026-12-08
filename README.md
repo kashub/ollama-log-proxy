@@ -9,7 +9,7 @@ HTTP reverse proxy for [Ollama](https://ollama.com) that logs every inference ca
 **Docker-specific fork** with additional features:
 
 - **OpenAI-compatible API support** - `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/messages`
-- **Enhanced dashboard** - Time-bucketed charts, caller analytics, pagination, dark/light theme, hostname resolution
+- **Enhanced dashboard** - Time-bucketed charts, caller analytics, configurable pagination, dark/light theme, hostname resolution
 - **Metrics seeding** - Historical log entries seeded into metrics on startup
 - **SSE stream handling** - Proper parsing of Server-Sent Events with `event:` and `data:` prefixes
 - **Usage injection** - Injects `stream_options.include_usage` for accurate token counting
@@ -74,7 +74,7 @@ Response data is streamed chunk-by-chunk from Ollama to the client in real time.
 | Caller analytics | Top callers, requests over time by IP |
 | Hostname resolution | Resolve caller IPs to hostnames with caching |
 | Dark/light theme | Toggle dashboard theme with persistence |
-| Pagination | Browse entries in paginated views |
+| Pagination | Browse entries with configurable page size (10, 25, 50, 100) and time-range-aware totals |
 | Historical seeding | Metrics seeded from existing log data on restart |
 | SSE stream parsing | Handles `event:` and `data:` prefixes in streams |
 | Usage injection | Injects `include_usage` for accurate token counts |
@@ -251,7 +251,23 @@ Total Requests: 1.5K (50K ▲2.3%)
 | Threading server | ✅ `ThreadingHTTPServer` | ❌ |
 | Time-bucketed aggregation | ✅ `aggregate()` method | ❌ |
 
-## Usage
+## Dashboard Features
+
+### Configurable Pagination
+The Recent Requests table supports configurable pagination with a selection of page sizes:
+- **Page size options**: 10, 25, 50 (default), 100 entries per page
+- **Time-range-aware**: Total count displayed reflects the current time range filter
+- **Persistence**: Page size preference is saved in browser localStorage
+- **Prev/Next navigation**: Buttons properly navigate based on selected page size
+
+### Hostname Resolution
+When the **Resolve caller names** checkbox is enabled, the dashboard resolves IP addresses to hostnames using DNS lookups:
+- Automatically displays hostnames like `nas`, `hermes.proxy-net` instead of IPs
+- Uses caching to avoid repeated DNS queries for the same IP
+- Falls back to showing the IP address if DNS lookup fails
+- Selection is persisted in browser localStorage
+
+### Time Range Filtering
 
 ### CLI Reference
 
@@ -326,6 +342,7 @@ This fork includes additional features not present in the upstream:
 | Client disconnect handling | Gracefully handles client disconnections during response streaming |
 | Threading server | Uses `ThreadingHTTPServer` for better concurrent request handling |
 | Hostname resolution | Resolve caller IPs to hostnames (e.g., `nas`, `hermes.proxy-net`) with DNS caching |
+| Configurable pagination | Page size options: 10, 25, 50, 100; time-range-aware totals |
 
 ### Security Considerations
 
