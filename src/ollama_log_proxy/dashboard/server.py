@@ -462,15 +462,14 @@ def _make_handler(
                     from_str_iso = from_dt.isoformat()
                     to_str_iso = to_dt.isoformat()
                     all_entries = [e for e in all_entries if e.timestamp >= from_str_iso and e.timestamp <= to_str_iso]
+                    total = len(all_entries)
             else:
                 # Parse relative time range parameter
                 time_range = params.get("time_range", [""])[0]
                 cutoff = self._parse_time_range(time_range)
                 if cutoff:
                     all_entries = self._filter_entries_by_time(all_entries, cutoff)
-            
-            count = getattr(backend, "count", None)
-            total = count({}) if callable(count) else len(all_entries)
+                total = len(all_entries)
             try:
                 page = all_entries[offset : offset + limit]
             except TypeError:

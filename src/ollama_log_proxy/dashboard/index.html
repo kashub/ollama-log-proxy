@@ -739,7 +739,10 @@
                 } else {
                     customRangeDiv.style.display = 'none';
                 }
+                // Reset offset when time range changes
+                entriesOffset = 0;
                 fetchStats();
+                fetchEntries();
                 fetchCharts();
             });
 
@@ -757,13 +760,17 @@
             // Custom range inputs change handler
             document.getElementById('time-range-from').addEventListener('change', () => {
                 if (timeRangeSel.value === 'custom') {
+                    entriesOffset = 0;
                     fetchStats();
+                    fetchEntries();
                     fetchCharts();
                 }
             });
             document.getElementById('time-range-to').addEventListener('change', () => {
                 if (timeRangeSel.value === 'custom') {
+                    entriesOffset = 0;
                     fetchStats();
+                    fetchEntries();
                     fetchCharts();
                 }
             });
