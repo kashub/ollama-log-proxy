@@ -71,6 +71,12 @@ def _add_serve_args(parser: argparse.ArgumentParser) -> None:
         help="Max request body size in bytes (default: 100MB)",
     )
     parser.add_argument(
+        "--upstream-timeout",
+        type=float,
+        default=None,
+        help="Upstream request timeout in seconds (default: 600)",
+    )
+    parser.add_argument(
         "--log-level",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         default="INFO",
@@ -114,6 +120,8 @@ def _handle_serve(args: argparse.Namespace) -> int:
         config.metrics_token = args.metrics_token
     if args.max_request_size is not None:
         config.max_request_size = args.max_request_size
+    if args.upstream_timeout is not None:
+        config.upstream_timeout = args.upstream_timeout
 
     try:
         config.validate()
@@ -188,6 +196,7 @@ def _handle_serve(args: argparse.Namespace) -> int:
         collector,
         bind=config.bind,
         max_request_size=config.max_request_size,
+        upstream_timeout=config.upstream_timeout,
     )
 
     def _shutdown(signum, frame):

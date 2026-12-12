@@ -55,6 +55,7 @@ def _make_handler(
     backend: LogBackend,
     collector: MetricsCollector | None,
     max_request_size: int = 100 * 1024 * 1024,
+    upstream_timeout: float = 600.0,
 ) -> type[BaseHTTPRequestHandler]:
 
     class ProxyHandler(BaseHTTPRequestHandler):
@@ -128,7 +129,7 @@ def _make_handler(
                 req = Request(
                     target_url, data=body if body else None, headers=headers, method=self.command
                 )
-                response = urlopen(req, timeout=600)
+                response = urlopen(req, timeout=upstream_timeout)
                 status_code = response.status
                 response_headers = dict(response.getheaders())
 
@@ -262,11 +263,14 @@ class ProxyServer:
         collector: MetricsCollector | None = None,
         bind: str = "0.0.0.0",
         max_request_size: int = 100 * 1024 * 1024,
+        upstream_timeout: float = 600.0,
     ) -> None:
         self.port = port
         self.ollama_url = ollama_url
         self.backend = backend
-        handler = _make_handler(ollama_url, backend, collector, max_request_size)
+        handler = _make_handler(
+            ollama_url, backend, collector, max_request_size, upstream_timeout
+        )
         self._server = ThreadingHTTPServer((bind, port), handler)
 
     def serve_forever(self) -> None:

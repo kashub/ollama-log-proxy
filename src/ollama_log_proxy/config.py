@@ -2,8 +2,42 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_timeout(env_var: str, default: float) -> float:
+    """Parse a timeout value from environment variable.
+
+    Returns default if env var is unset, empty, or contains an invalid/non-positive value.
+    """
+    value = os.environ.get(env_var, "")
+    if not value:
+        return default
+
+    try:
+        timeout = float(value)
+        if timeout > 0:
+            return timeout
+        else:
+            logger.warning(
+                "Invalid %s value '%s': must be positive, falling back to %.1f",
+                env_var,
+                value,
+                default,
+            )
+            return default
+    except ValueError:
+        logger.warning(
+            "Invalid %s value '%s': must be a number, falling back to %.1f",
+            env_var,
+            value,
+            default,
+        )
+        return default
 
 
 @dataclass
@@ -27,6 +61,9 @@ class Config:
     metrics_token: str = field(default_factory=lambda: os.environ.get("OLP_METRICS_TOKEN", ""))
     max_request_size: int = field(
         default_factory=lambda: int(os.environ.get("OLP_MAX_REQUEST_SIZE", str(100 * 1024 * 1024)))
+    )
+    upstream_timeout: float = field(
+        default_factory=lambda: _parse_timeout("OLP_UPSTREAM_TIMEOUT", 600.0)
     )
 
     def validate(self) -> None:

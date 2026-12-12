@@ -292,6 +292,7 @@ ollama-log-proxy report [OPTIONS]
 | `--dashboard-token` | `OLP_DASHBOARD_TOKEN` | -- | Token to protect dashboard |
 | `--metrics-token` | `OLP_METRICS_TOKEN` | -- | Token to protect metrics endpoint |
 | `--max-request-size` | `OLP_MAX_REQUEST_SIZE` | `104857600` | Max request body size (bytes) |
+| `--upstream-timeout` | `OLP_UPSTREAM_TIMEOUT` | `600` | Upstream request timeout (seconds) |
 | `--log-level` | -- | `INFO` | Logging verbosity |
 
 **Report options:**
